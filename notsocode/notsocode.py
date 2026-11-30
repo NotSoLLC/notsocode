@@ -23,8 +23,10 @@ DEFAULT_TIMEOUT = 15
 
 
 class ExecutionTimeout(Exception):
-    def __init__(self, timeout: float):
+    def __init__(self, timeout: float, cpu: Optional[float] = None):
         self.timeout = timeout
+        # the cpu seconds the code used before it was stopped, None when it never started or docker didn't say
+        self.cpu = cpu
         super().__init__(f'Code Execution took longer than {timeout:g} seconds')
 
 
@@ -109,6 +111,31 @@ STALE_CONTAINER_AGE = int(os.getenv('NOTSOCODE_STALE_CONTAINER_AGE', MAX_TIMEOUT
 # how long a call waits on another call's build of the same image before it gives up with ImageBuilding. Covers the
 # cached rebuilds right after a restart (a second or two), a real build takes minutes and isn't worth holding a slot for
 BUILD_WAIT = float(os.getenv('NOTSOCODE_BUILD_WAIT', 5))
+
+# where a run's container leaves its cpu use when its code is done, read with the outputs (`read_cpu`). At the root, the
+# user can't write there
+CPU_FILE = '/.notsocode-cpu'
+# a job's entrypoint: the image's own (passed in NOTSOCODE_ENTRYPOINT, gone before the user's code starts), then the
+# container's cgroup cpu use copied to CPU_FILE. The image's entrypoint has already killed the user's leftover processes
+# by then, so it's final. cgroup v2's cpu.stat (usage_usec), v1's cpuacct.usage (nanoseconds) otherwise. The container's
+# cgroup goes away as soon as it stops, which is why it's read from inside
+CPU_ENTRYPOINT = (
+    'e="$NOTSOCODE_ENTRYPOINT"; unset NOTSOCODE_ENTRYPOINT; /bin/sh -c "$e"; s=$?; '
+    f'(cat /sys/fs/cgroup/cpu.stat || cat /sys/fs/cgroup/cpuacct/cpuacct.usage) > {CPU_FILE} 2>/dev/null; '
+    'exit $s'
+)
+
+
+def parse_cpu(text: str) -> Optional[float]:
+    """Cpu seconds from CPU_FILE: cgroup v2's cpu.stat (`usage_usec`) or v1's cpuacct.usage (nanoseconds)"""
+    text = text.strip()
+    for line in text.splitlines():
+        name, _, value = line.partition(' ')
+        if name == 'usage_usec' and value.strip().isdigit():
+            return int(value) / 1e6
+    if text.isdigit():
+        return int(text) / 1e9
+    return None
 
 
 class _SharedLock:
@@ -674,6 +701,13 @@ class NotSoCode:
             for i in range(len(files)):
                 environment[f'FILE_{i + 1}'] = DIRECTORY_HOME_INPUT + '/' + files[i]['filename']
 
+            # wrapped so the container saves its cpu use (CPU_ENTRYPOINT). Read from the image every run, a rebuild can
+            # change it. An image whose entrypoint isn't the shell form runs as is, without a cpu reading
+            entrypoint = (client.images.get(tag).attrs.get('Config') or {}).get('Entrypoint') or []
+            if len(entrypoint) == 3 and entrypoint[:2] == ['/bin/sh', '-c']:
+                environment['NOTSOCODE_ENTRYPOINT'] = entrypoint[2]
+                container_kwargs['entrypoint'] = ['/bin/sh', '-c', CPU_ENTRYPOINT]
+
             container = client.containers.create(
                 tag,
                 cap_add=CAPABILITIES,
@@ -799,6 +833,30 @@ class Job:
     def execute(self, timeout: float = DEFAULT_TIMEOUT, *args, **kwargs):
         return self.execute_sync(timeout, **kwargs)
 
+    def read_cpu(self) -> Optional[float]:
+        """The cpu seconds the stopped container left in CPU_FILE, None without one (an image not wrapped, killed early)"""
+        try:
+            bits, _ = self.container.get_archive(CPU_FILE)
+            with tarfile.open(fileobj=io.BytesIO(b''.join(bits))) as tar:
+                for member in tar:
+                    stream = tar.extractfile(member) if member.isfile() else None
+                    if stream is not None:
+                        return parse_cpu(stream.read(4096).decode(errors='replace'))
+        except Exception:
+            pass
+        return None
+
+    def read_running_cpu(self) -> Optional[float]:
+        """The cpu seconds a container that's still running used so far (one that timed out), from docker's stats"""
+        try:
+            stats = self.container.stats(stream=False, one_shot=True)
+            total = ((stats.get('cpu_stats') or {}).get('cpu_usage') or {}).get('total_usage')
+            if isinstance(total, int) and 0 < total:
+                return total / 1e9
+        except Exception:
+            pass
+        return None
+
     def kill_sync(self):
         with self._kill_lock:
             if self.container:
@@ -870,7 +928,7 @@ class Job:
                 if not isinstance(wait_error, requests.exceptions.ReadTimeout) and 'timed out' not in str(wait_error).lower():
                     raise
                 print('timeout', self.language, self.version, f'{wait:.1f}s of {timeout:g}s', flush=True)
-                raise ExecutionTimeout(timeout) from wait_error
+                raise ExecutionTimeout(timeout, cpu=self.read_running_cpu()) from wait_error
 
             print('done execution', self.language, self.version, int((time.time() - now) * 1000), flush=True)
 
@@ -883,6 +941,7 @@ class Job:
 
             output = self.container.logs(stdout=True, stderr=False)
             error = self.container.logs(stdout=False, stderr=True)
+            cpu = self.read_cpu()
 
             files_output: list[dict] = []
             try:
@@ -925,6 +984,8 @@ class Job:
                 self.kill_sync()
 
         return {
+            # cpu milliseconds the run used (compiling counts), None when the container didn't leave a reading
+            'cpu_ms': None if cpu is None else int(cpu * 1000),
             'language': self.language.to_dict(),
             'result': {
                 'error': error.decode(errors='replace').strip()[:MAX_RESULT_LENGTH],

@@ -86,7 +86,8 @@ def print_timings(request: Request, status, size_out: Optional[int] = None):
     if timings is None:
         return
     total = int((time.time() - request.ctx.started) * 1000)
-    phases = ' '.join(f'{phase}={timings.get(phase, "-")}' for phase in ('queue', 'create', 'run', 'encode'))
+    # `cpu` is the code's cpu ms (from its container), not a phase
+    phases = ' '.join(f'{phase}={timings.get(phase) if timings.get(phase) is not None else "-"}' for phase in ('queue', 'create', 'run', 'encode', 'cpu'))
     print(
         time.strftime('%Y-%m-%d %H:%M:%S'),
         'execute',
@@ -179,6 +180,7 @@ async def run_script(request: Request, params: Execute):
         # rules too) take seconds when docker is busy. Also when the caller hung up and this got cancelled, the
         # container is killed then instead of running out its time
         run_cleanup(kill_and_release(job))
+    timings['cpu'] = response.get('cpu_ms')
 
     for i in range(len(response['result']['files'])):
         file_ = response['result']['files'][i]

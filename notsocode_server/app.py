@@ -84,9 +84,13 @@ async def catch_all_exceptions(request: Request, exception: Exception):
 
 @app.exception(ExecutionTimeout)
 async def catch_execution_timeout(request: Request, exception: ExecutionTimeout):
-    # the user's code being slow is expected, so no traceback and not a 500
+    # the user's code being slow is expected, so no traceback and not a 500. `cpu_ms` is what it used until then
     status = 408
-    return json({'code': 0, 'message': str(exception), 'status': status}, status=status)
+    cpu_ms = None if exception.cpu is None else int(exception.cpu * 1000)
+    timings = getattr(request.ctx, 'timings', None)
+    if timings is not None:
+        timings['cpu'] = cpu_ms
+    return json({'code': 0, 'cpu_ms': cpu_ms, 'message': str(exception), 'status': status}, status=status)
 
 
 @app.exception(ImageBuilding)

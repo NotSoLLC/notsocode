@@ -37,7 +37,7 @@ curl -H "authorization: $SECRET" http://localhost:8080/build/all  # waits up to 
 
 5. point notsobot.api at it with `NOTSOCODE_URL=http://<host>:8080` and `NOTSOCODE_TOKEN=<the same secret>`
 
-endpoints (all need the `authorization` header): `GET /languages`, `GET /languages/example?language=`, `POST /execute` (form: `language`, `code`, optional `version`, `stdin`, `timeout`, `allow_network` and files), `POST /build`, `POST|GET /build/all`. a run that goes over its timeout comes back as a 408, a full queue or an image another request is still building as a 503
+endpoints (all need the `authorization` header): `GET /languages`, `GET /languages/example?language=`, `POST /execute` (form: `language`, `code`, optional `version`, `stdin`, `timeout`, `allow_network` and files), `POST /build`, `POST|GET /build/all`. a run that goes over its timeout comes back as a 408 (with `cpu_ms`, the cpu it used until then), a full queue or an image another request is still building as a 503
 
 
 # examples
@@ -51,7 +51,7 @@ from notsocode import Languages, NotSoCode
 async def test():
   job = await NotSoCode.create_job(Languages.PYTHON, 'print("OK")')
   response = await job.execute(timeout=10)
-  # output is {language: {language-object}, result: {error, exit_code, files, output}, version}; exit_code is the run's (or the failed compile's) exit status
+  # output is {cpu_ms, language: {language-object}, result: {error, exit_code, files, output}, took, version}; exit_code is the run's (or the failed compile's) exit status, cpu_ms the cpu the run used (from its container's cgroup, compiling included, null when it left none)
   print(response['result'])
 
 
