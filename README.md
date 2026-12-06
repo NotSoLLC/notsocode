@@ -51,7 +51,7 @@ from notsocode import Languages, NotSoCode
 async def test():
   job = await NotSoCode.create_job(Languages.PYTHON, 'print("OK")')
   response = await job.execute(timeout=10)
-  # output is {cpu_ms, language: {language-object}, result: {error, exit_code, files, output}, took, version}; exit_code is the run's (or the failed compile's) exit status, cpu_ms the cpu the run used (from its container's cgroup, compiling included, null when it left none)
+  # output is {cpu_ms, language: {language-object}, oom_killed, result: {error, exit_code, files, output}, took, version}; exit_code is the run's (or the failed compile's) exit status, cpu_ms the cpu the run used (from its container's cgroup, compiling included, null when it left none), oom_killed whether the kernel killed it for its memory limit (docker's `State.OOMKilled`, null when docker didn't say)
   print(response['result'])
 
 
@@ -125,7 +125,7 @@ DOCKER_BASE_URL = '' # incase you're running dind
 NotSoCode Server
 ```
 SECRET = '' # required, each request must have this secret in the 'authorization' header
-NOTSOCODE_MAX_JOBS = 8 # jobs running at once, the rest wait for a slot
+NOTSOCODE_MAX_JOBS = 16 # jobs running at once (16 x 2 GB, 16 x 4 cpus at most), the rest wait for a slot
 NOTSOCODE_QUEUE_TIMEOUT = 5 # seconds a run waits for a slot before a 503, the run's own timeout only starts with its container
 NOTSOCODE_BUILD_ALL_WAIT = 50 # seconds `GET /build/all` waits before answering `pending`
 ```

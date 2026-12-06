@@ -939,6 +939,16 @@ class Job:
             if not isinstance(exit_code, int):
                 exit_code = None
 
+            # a 137 is any SIGKILL, docker's own state says whether it was the memory limit. None when it couldn't be read
+            oom_killed: Optional[bool] = None
+            try:
+                self.container.reload()
+                state = (self.container.attrs or {}).get('State') or {}
+                if isinstance(state.get('OOMKilled'), bool):
+                    oom_killed = state['OOMKilled']
+            except Exception:
+                pass
+
             output = self.container.logs(stdout=True, stderr=False)
             error = self.container.logs(stdout=False, stderr=True)
             cpu = self.read_cpu()
@@ -987,6 +997,9 @@ class Job:
             # cpu milliseconds the run used (compiling counts), None when the container didn't leave a reading
             'cpu_ms': None if cpu is None else int(cpu * 1000),
             'language': self.language.to_dict(),
+            # the kernel killed it for going over its memory limit (the container's `State.OOMKilled`), None when docker
+            # didn't say
+            'oom_killed': oom_killed,
             'result': {
                 'error': error.decode(errors='replace').strip()[:MAX_RESULT_LENGTH],
                 'exit_code': exit_code,

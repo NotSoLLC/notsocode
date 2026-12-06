@@ -19,7 +19,7 @@ from ..validators.models.execute import Execute
 execute = Blueprint('execute', url_prefix='/execute')
 
 # each job can take NOTSOCODE_PROCESS_MAX_MEMORY and NOTSOCODE_PROCESS_MAX_CPUS, this keeps the total under the host's
-MAX_JOBS = int(os.getenv('NOTSOCODE_MAX_JOBS', 8))
+MAX_JOBS = int(os.getenv('NOTSOCODE_MAX_JOBS', 16))
 # how long a run waits for a free slot before it's turned away with a 503
 QUEUE_TIMEOUT = float(os.getenv('NOTSOCODE_QUEUE_TIMEOUT', 5))
 # a run's slot: acquire_slot -> held through setup and the run -> released once its container is gone (kill_and_release,
