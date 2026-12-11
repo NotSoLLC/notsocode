@@ -26,7 +26,7 @@ server_requires = [
 setup_kwargs = {
     'name': 'notsocode',
     'version': '2.1.0',
-    'url': 'https://github.com/notsobot/notsocode',
+    'url': 'https://github.com/NotSoLLC/notsocode',
     'author': 'cake',
     'description': (
         'Safely execute remote code in docker while being able to pass/read files between them',

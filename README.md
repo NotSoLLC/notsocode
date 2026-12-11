@@ -14,7 +14,7 @@ the server has to run on a linux x86_64 host with docker, as root: every job wit
 
 1. install it editable from a checkout, the images are built from `notsocode/dockerfiles` next to the code and a normal `pip install` doesn't ship that folder
 ```
-git clone https://github.com/notsobot/notsocode.git && cd notsocode
+git clone https://github.com/NotSoLLC/notsocode.git && cd notsocode
 python3 -m venv .venv && .venv/bin/pip install -e '.[server]'
 ```
 
